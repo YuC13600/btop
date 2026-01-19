@@ -814,20 +814,19 @@ namespace Cpu {
 		int cx = 0, cy = 1, cc = 0, core_width = (b_column_size == 0 ? 2 : 3);
 		if (Shared::coreCount >= 100) core_width++;
 		for (const auto& n : iota(0, Shared::coreCount)) {
-			if (cmp_less(core_graphs.size(), n+1)) break;
 			out += Mv::to(b_y + cy + 1, b_x + cx + 1) + Theme::c("main_fg") + (Shared::coreCount < 100 ? Fx::b + 'C' + Fx::ub : "")
 				+ ljust(to_string(n), core_width);
-			if (b_column_size > 0 or extra_width > 0)
+			if ((b_column_size > 0 or extra_width > 0) and cmp_less(n, core_graphs.size()))
 				out += Theme::c("inactive_fg") + graph_bg * (5 * b_column_size + extra_width) + Mv::l(5 * b_column_size + extra_width)
 					+ core_graphs.at(n)(safeVal(cpu.core_percent, n), data_same or redraw);
 
 			out += Theme::g("cpu").at(clamp(safeVal(cpu.core_percent, n).back(), 0ll, 100ll));
 			out += rjust(to_string(safeVal(cpu.core_percent, n).back()), (b_column_size < 2 ? 3 : 4)) + Theme::c("main_fg") + '%';
 
-			if (show_temps and not hide_cores and std::cmp_greater_equal(temp_graphs.size(), n)) {
+			if (show_temps and not hide_cores) {
 				const auto [temp, unit] = celsius_to(safeVal(cpu.temp, n+1).back(), temp_scale);
 				const auto& temp_color = Theme::g("temp").at(clamp(safeVal(cpu.temp, n+1).back() * 100 / cpu.temp_max, 0ll, 100ll));
-				if (b_column_size > 1)
+				if (b_column_size > 1 and std::cmp_greater_equal(temp_graphs.size(), n))
 					out += ' ' + Theme::c("inactive_fg") + graph_bg * 5 + Mv::l(5)
 						+ temp_graphs.at(n+1)(safeVal(cpu.temp, n+1), data_same or redraw);
 				out += temp_color + rjust(to_string(temp), 4) + Theme::c("main_fg") + unit;
@@ -835,14 +834,17 @@ namespace Cpu {
 
 			out += Theme::c("div_line") + Symbols::v_line;
 
-			if ((++cy > ceil((double)Shared::coreCount / b_columns) or cy == b_height - 2) and n != Shared::coreCount - 1) {
-				if (++cc >= b_columns) break;
-				cy = 1; cx = (b_width / b_columns) * cc;
+			if (++cy > ceil((double)Shared::coreCount / b_columns) and n != Shared::coreCount - 1) {
+				if (++cc >= b_columns) {
+					cc--;  // Stay in last column for remaining cores
+				} else {
+					cy = 1; cx = (b_width / b_columns) * cc;
+				}
 			}
 		}
 
 		//? Load average
-		if (cy < b_height - 1 and cc <= b_columns) {
+		if (cc <= b_columns) {
 			string lavg_pre;
 			int sep = 1;
 			if (b_column_size == 2 and show_temps) { lavg_pre = "Load AVG:"; sep = 3; }
@@ -854,25 +856,26 @@ namespace Cpu {
 			}
 
 			string lavg_str = lavg_pre + lavg;
-			// if previous load average string is longer than current
-			// then right pad the current string with spaces until
-			// the current string is the same length as the previous
-			// otherwise set the lavg_str_len.
-			//
-			// When a shorter string gets written, the remaining characters
-			// from the previous string get left behind.  This "erases" the
-			// leftover characters from the previous string.
 			if (lavg_str_len > lavg_str.length()) {
 				lavg_str += string(lavg_str_len - lavg_str.length(), ' ');
 			} else {
 				lavg_str_len = lavg_str.length();
 			}
 		#ifdef GPU_SUPPORT
-			cy = b_height - 2 - (show_gpu ? (gpus.size() - (gpu_always ? 0 : Gpu::shown)) : 0);
+			int lavg_y = b_height - 2 - (show_gpu ? (gpus.size() - (gpu_always ? 0 : Gpu::shown)) : 0);
 		#else
-			cy = b_height - 2;
+			int lavg_y = b_height - 2;
 		#endif
-			out += Mv::to(b_y + cy, b_x + cx + 1) + Theme::c("main_fg") + lavg_str;
+			int lavg_cx = cx;
+			//? If load average would overlap with last core, move to next column if available
+			if (cy >= lavg_y) {
+				int next_col = cc + 1;
+				if (next_col < b_columns) {
+					lavg_cx = (b_width / b_columns) * next_col;
+					// Keep lavg_y at bottom of column
+				}
+			}
+			out += Mv::to(b_y + lavg_y, b_x + lavg_cx + 1) + Theme::c("main_fg") + lavg_str;
 		}
 
 	#ifdef GPU_SUPPORT
